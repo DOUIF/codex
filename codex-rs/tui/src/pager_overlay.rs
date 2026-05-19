@@ -33,6 +33,7 @@ use crate::tui;
 use crate::tui::TuiEvent;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
+use crossterm::event::MouseEventKind;
 use ratatui::buffer::Buffer;
 use ratatui::buffer::Cell;
 use ratatui::layout::Rect;
@@ -286,6 +287,29 @@ impl PagerView {
         tui.frame_requester()
             .schedule_frame_in(crate::tui::TARGET_FRAME_INTERVAL);
         Ok(())
+    }
+
+    /// Handle a mouse scroll event (wheel up/down) in the pager.
+    ///
+    /// Returns `true` when the caller should close the overlay (scroll down while already at the
+    /// bottom — the user is trying to return to the inline viewport).
+    fn handle_mouse_scroll(&mut self, tui: &mut tui::Tui, kind: MouseEventKind) -> Result<bool> {
+        const SCROLL_LINES: usize = 3;
+        match kind {
+            MouseEventKind::ScrollUp => {
+                self.scroll_offset = self.scroll_offset.saturating_sub(SCROLL_LINES);
+            }
+            MouseEventKind::ScrollDown => {
+                if self.is_scrolled_to_bottom() {
+                    return Ok(true);
+                }
+                self.scroll_offset = self.scroll_offset.saturating_add(SCROLL_LINES);
+            }
+            _ => return Ok(false),
+        }
+        tui.frame_requester()
+            .schedule_frame_in(crate::tui::TARGET_FRAME_INTERVAL);
+        Ok(false)
     }
 
     /// Returns the height of one page in content rows.
@@ -765,6 +789,12 @@ impl TranscriptOverlay {
                 }
                 other => self.view.handle_key_event(tui, other),
             },
+            TuiEvent::Mouse(mouse_event) => {
+                if self.view.handle_mouse_scroll(tui, mouse_event.kind)? {
+                    self.is_done = true;
+                }
+                Ok(())
+            }
             TuiEvent::Draw | TuiEvent::Resize => {
                 tui.draw(u16::MAX, |frame| {
                     self.render(frame.area(), frame.buffer);
@@ -868,6 +898,12 @@ impl StaticOverlay {
                 }
                 other => self.view.handle_key_event(tui, other),
             },
+            TuiEvent::Mouse(mouse_event) => {
+                if self.view.handle_mouse_scroll(tui, mouse_event.kind)? {
+                    self.is_done = true;
+                }
+                Ok(())
+            }
             TuiEvent::Draw | TuiEvent::Resize => {
                 tui.draw(u16::MAX, |frame| {
                     self.render(frame.area(), frame.buffer);

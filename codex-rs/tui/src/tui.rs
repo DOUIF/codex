@@ -18,9 +18,12 @@ use crossterm::SynchronizedUpdate;
 use crossterm::cursor::SetCursorStyle;
 use crossterm::event::DisableBracketedPaste;
 use crossterm::event::DisableFocusChange;
+use crossterm::event::DisableMouseCapture;
 use crossterm::event::EnableBracketedPaste;
 use crossterm::event::EnableFocusChange;
+use crossterm::event::EnableMouseCapture;
 use crossterm::event::KeyEvent;
+use crossterm::event::MouseEvent;
 use crossterm::terminal::EnterAlternateScreen;
 use crossterm::terminal::LeaveAlternateScreen;
 #[cfg(not(unix))]
@@ -173,6 +176,10 @@ pub fn set_modes() -> Result<()> {
     keyboard_modes::enable_keyboard_enhancement();
 
     let _ = execute!(stdout(), EnableFocusChange);
+    // Enable mouse capture globally so scroll wheel events reach the app in both inline and
+    // alt-screen modes. Without this the terminal may handle wheel scroll itself (scrollback)
+    // but that behavior is inconsistent across emulators in raw mode.
+    let _ = execute!(stdout(), EnableMouseCapture);
     Ok(())
 }
 
@@ -241,6 +248,7 @@ fn restore_common(
 
     let mut first_error = execute!(stdout(), DisableBracketedPaste).err();
     let _ = execute!(stdout(), DisableFocusChange);
+    let _ = execute!(stdout(), DisableMouseCapture);
     if matches!(raw_mode_restore, RawModeRestore::Disable)
         && let Err(err) = disable_raw_mode()
     {
@@ -419,6 +427,12 @@ pub enum TuiEvent {
     Resize,
     /// A scheduled repaint that does not necessarily correspond to a terminal size change.
     Draw,
+    /// A mouse event (scroll wheel, click, etc.) from the terminal.
+    ///
+    /// Mouse capture is enabled globally via `set_modes()`. In the inline viewport, `ScrollUp`
+    /// opens the transcript overlay. Inside an overlay, scroll events navigate the pager and
+    /// `ScrollDown` at the bottom closes the overlay.
+    Mouse(MouseEvent),
 }
 
 pub struct Tui {
@@ -622,7 +636,7 @@ impl Tui {
             return Ok(());
         }
         let _ = execute!(self.terminal.backend_mut(), EnterAlternateScreen);
-        // Enable "alternate scroll" so terminals may translate wheel to arrows
+        // Enable "alternate scroll" so terminals may translate wheel to arrows in alt screen.
         let _ = execute!(self.terminal.backend_mut(), EnableAlternateScroll);
         if let Ok(size) = self.terminal.size() {
             self.alt_saved_viewport = Some(self.terminal.viewport_area);
@@ -643,7 +657,7 @@ impl Tui {
         if !self.alt_screen_enabled {
             return Ok(());
         }
-        // Disable alternate scroll when leaving alt-screen
+        // Disable alternate scroll when leaving alt-screen.
         let _ = execute!(self.terminal.backend_mut(), DisableAlternateScroll);
         let _ = execute!(self.terminal.backend_mut(), LeaveAlternateScreen);
         if let Some(saved) = self.alt_saved_viewport.take() {

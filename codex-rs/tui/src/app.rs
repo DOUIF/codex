@@ -76,6 +76,7 @@ use crate::token_usage::TokenUsage;
 use crate::transcript_reflow::TranscriptReflowState;
 use crate::tui;
 use crate::tui::TuiEvent;
+use crossterm::event::MouseEventKind;
 use crate::update_action::UpdateAction;
 use crate::version::CODEX_CLI_VERSION;
 use crate::workspace_command::AppServerWorkspaceCommandRunner;
@@ -1161,6 +1162,19 @@ See the Codex keymap documentation for supported actions and examples."
                     // [iTerm2]: https://github.com/gnachman/iTerm2/blob/5d0c0d9f68523cbd0494dad5422998964a2ecd8d/sources/iTermPasteHelper.m#L206-L216
                     let pasted = pasted.replace("\r", "\n");
                     self.chat_widget.handle_paste(pasted);
+                }
+                // Scroll up in inline mode: open the transcript overlay so the user can scroll
+                // through full chat history with the mouse. Scroll down is a no-op (already at
+                // the bottom of the inline view).
+                TuiEvent::Mouse(mouse_event) => {
+                    if mouse_event.kind == MouseEventKind::ScrollUp {
+                        let _ = tui.enter_alt_screen();
+                        self.overlay = Some(Overlay::new_transcript(
+                            self.transcript_cells.clone(),
+                            self.keymap.pager.clone(),
+                        ));
+                        tui.frame_requester().schedule_frame();
+                    }
                 }
                 TuiEvent::Draw | TuiEvent::Resize => {
                     if self.backtrack_render_pending {
